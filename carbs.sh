@@ -167,7 +167,7 @@ aurinstall() {
 	whiptail --title "CARBS Installation" \
 		--infobox "Installing \`$1\` ($n of $total) from the AUR. $1 $2" 9 70
 	echo "$aurinstalled" | grep -q "^$1$" && return 1
-	sudo -u "$name" $aurhelper -S --noconfirm "$1" >/dev/null 2>&1
+	sudo -u "$name" "$aurhelper" -S --noconfirm "$1" >/dev/null 2>&1
 }
 
 installationloop() {
@@ -251,10 +251,11 @@ installffaddons(){
 		mv "$addontmp/$file" "$pdir/extensions/$id.xpi"
 	done
 	chown -R "$name:wheel" "$pdir/extensions"
-	# Fix a Vim Vixen bug with dark mode not fixed on upstream:
+	# Hide the "More from Mozilla" section in about:preferences. Needs
+	# toolkit.legacyUserProfileCustomizations.stylesheets, set in the
+	# dotfiles' .config/firefox/larbs.js override.
 	sudo -u "$name" mkdir -p "$pdir/chrome"
-	[ ! -f  "$pdir/chrome/userContent.css" ] && sudo -u "$name" echo ".vimvixen-console-frame { color-scheme: light !important; }
-#category-more-from-mozilla { display: none !important }" > "$pdir/chrome/userContent.css"
+	[ ! -f "$pdir/chrome/userContent.css" ] && printf '%s\n' "#category-more-from-mozilla { display: none !important }" | sudo -u "$name" tee "$pdir/chrome/userContent.css" >/dev/null
 }
 
 setup_stow() {
@@ -392,10 +393,10 @@ sed -Ei "s/^#(ParallelDownloads).*/\1 = 5/;/^#Color$/s/#//" /etc/pacman.conf
 # Use all cores for compilation.
 sed -i "s/-j2/-j$(nproc)/;/^#MAKEFLAGS/s/^#//" /etc/makepkg.conf
 
-manualinstall $aurhelper || error "Failed to install AUR helper."
+manualinstall "$aurhelper" || error "Failed to install AUR helper."
 
 # Make sure .*-git AUR packages get updated automatically.
-$aurhelper -Y --save --devel
+sudo -u "$name" "$aurhelper" -Y --save --devel
 
 # The command that does all the installing. Reads the progs.csv file and
 # installs each needed program the way required. Be sure to run this only after
@@ -483,11 +484,13 @@ mkdir -p /etc/sysctl.d
 echo "kernel.dmesg_restrict = 0" > /etc/sysctl.d/dmesg.conf
 
 # Configure earlyoom: never pick the display stack, prefer memory-hungry
-# claude/node processes. systemd-oomd must stay off: in a startx session the
-# whole desktop is one cgroup, so oomd kills the entire session at once.
+# claude/node processes and compilers (a fat cc1plus should die before a
+# claude session, 2026-08-02). systemd-oomd must stay off: in a startx
+# session the whole desktop is one cgroup, so oomd kills the entire
+# session at once.
 cat >/etc/default/earlyoom <<'EOF'
 # Options to pass to earlyoom (deployed by carbs.sh).
-EARLYOOM_ARGS="-r 3600 --avoid '(^|/)(init|systemd|Xorg|dwm|dwmblocks|st|sshd)$' --prefer '(^|/)(claude|node)$'"
+EARLYOOM_ARGS="-r 3600 --avoid '(^|/)(init|systemd|Xorg|dwm|dwmblocks|st|sshd)$' --prefer '(^|/)(claude|node|cc1plus|cc1|lto1|ld)$'"
 EOF
 [ "$(readlink -f /sbin/init)" = "/usr/lib/systemd/systemd" ] &&
 	systemctl enable earlyoom >/dev/null 2>&1
