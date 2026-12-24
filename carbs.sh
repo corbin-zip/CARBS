@@ -486,17 +486,26 @@ echo "Defaults editor=/usr/bin/nvim" >/etc/sudoers.d/02-larbs-visudo-editor
 mkdir -p /etc/sysctl.d
 echo "kernel.dmesg_restrict = 0" > /etc/sysctl.d/dmesg.conf
 
-# Configure earlyoom: never pick the display stack, prefer memory-hungry
-# claude/node processes and compilers (a fat cc1plus should die before a
-# claude session, 2026-08-02). systemd-oomd must stay off: in a startx
-# session the whole desktop is one cgroup, so oomd kills the entire
-# session at once.
+# Configure earlyoom: never pick the display stack, prefer node and
+# compilers. claude is not preferred: a ballooning one already tops
+# oom_score by size, and the bonus only ever killed small sessions.
+# -s 40 is sized for zram plus a disk swapfile; the 10% default waits
+# through most of a large swap before acting. systemd-oomd must stay off:
+# in a startx session the whole desktop is one cgroup, so oomd kills the
+# entire session at once.
 cat >/etc/default/earlyoom <<'EOF'
 # Options to pass to earlyoom (deployed by carbs.sh).
-EARLYOOM_ARGS="-r 3600 --avoid '(^|/)(init|systemd|Xorg|dwm|dwmblocks|st|sshd)$' --prefer '(^|/)(claude|node|cc1plus|cc1|lto1|ld)$'"
+EARLYOOM_ARGS="-r 3600 -m 10 -s 40 --avoid '(^|/)(init|systemd|Xorg|dwm|dwmblocks|st|sshd)$' --prefer '(^|/)(node|cc1plus|cc1|lto1|ld)$'"
 EOF
 [ "$(readlink -f /sbin/init)" = "/usr/lib/systemd/systemd" ] &&
 	systemctl enable earlyoom >/dev/null 2>&1
+
+# Claude Code scratchpads live on the RAM-backed /tmp; clear them after
+# 3 idle days instead of the 10-day /tmp default.
+mkdir -p /etc/tmpfiles.d
+cat >/etc/tmpfiles.d/claude-scratch.conf <<'EOF'
+e /tmp/claude-1000 - - - 3d
+EOF
 
 # Cleanup
 rm -f /etc/sudoers.d/larbs-temp
